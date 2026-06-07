@@ -68,6 +68,9 @@ func _make_tile(lv: Dictionary) -> Control:
 	btn.custom_minimum_size = CARD_SIZE
 	btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	btn.clip_contents = true
+	# PASS lets touch drags propagate up to the ScrollContainer so the list can
+	# be scrolled by dragging on the cards (a tap still opens the level).
+	btn.mouse_filter = Control.MOUSE_FILTER_PASS
 
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color(1, 1, 1)

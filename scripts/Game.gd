@@ -18,6 +18,17 @@ var camera: Camera3D
 var yaw := 0.7
 var pitch := -0.5
 
+# Zoom (camera distance from the puzzle).
+var _zoom_dist := 0.0
+var _zoom_min := 0.0
+var _zoom_max := 0.0
+
+# Multitouch / pinch.
+var _touches := {}            # touch index -> Vector2 position
+var _pinching := false
+var _pinch_start_dist := 0.0
+var _pinch_start_zoom := 0.0
+
 # Timing.
 var time_left := 0.0
 var elapsed := 0.0
@@ -86,9 +97,16 @@ func _build_world() -> void:
 	camera = Camera3D.new()
 	camera.far = 2000.0
 	pivot.add_child(camera)
-	camera.position = Vector3(0, 0, _camera_distance())
+	_zoom_dist = _camera_distance()
+	_zoom_min = _zoom_dist * 0.45
+	_zoom_max = _zoom_dist * 2.6
+	camera.position = Vector3(0, 0, _zoom_dist)
 	camera.current = true
 	_update_pivot()
+
+func _apply_zoom() -> void:
+	_zoom_dist = clamp(_zoom_dist, _zoom_min, _zoom_max)
+	camera.position = Vector3(0, 0, _zoom_dist)
 
 func _camera_distance() -> float:
 	if level["kind"] == "cube":
@@ -130,39 +148,39 @@ func _build_hud() -> void:
 	var back := Button.new()
 	back.text = "‹ Levels"
 	back.set_anchors_preset(Control.PRESET_TOP_LEFT)
-	back.position = Vector2(16, 16)
-	back.custom_minimum_size = Vector2(124, 48)
+	back.position = Vector2(28, 44)
+	back.custom_minimum_size = Vector2(172, 64)
 	back.pressed.connect(_on_back)
 	_style_button(back, accent)
 	root.add_child(back)
 
-	_timer_label = Label.new()
-	_timer_label.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	_timer_label.position = Vector2(-80, 20)
-	_timer_label.custom_minimum_size = Vector2(160, 40)
-	_timer_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_timer_label.add_theme_font_size_override("font_size", 30)
-	_timer_label.add_theme_color_override("font_color", TEXT_DARK)
-	_timer_label.text = "0:00.0"
-	root.add_child(_timer_label)
-
 	_hint_button = Button.new()
 	_hint_button.text = "Hint"
 	_hint_button.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	_hint_button.position = Vector2(-136, 16)
-	_hint_button.custom_minimum_size = Vector2(120, 48)
+	_hint_button.position = Vector2(-200, 44)
+	_hint_button.custom_minimum_size = Vector2(172, 64)
 	_hint_button.pressed.connect(_on_hint)
 	_style_button(_hint_button, accent)
 	root.add_child(_hint_button)
 
 	_hint_label = Label.new()
 	_hint_label.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	_hint_label.position = Vector2(-136, 66)
-	_hint_label.custom_minimum_size = Vector2(120, 24)
+	_hint_label.position = Vector2(-200, 116)
+	_hint_label.custom_minimum_size = Vector2(172, 26)
 	_hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_hint_label.add_theme_color_override("font_color", TEXT_DARK)
 	_hint_label.text = "Hints: 0"
 	root.add_child(_hint_label)
+
+	_timer_label = Label.new()
+	_timer_label.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_timer_label.position = Vector2(-110, 170)
+	_timer_label.custom_minimum_size = Vector2(220, 48)
+	_timer_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_timer_label.add_theme_font_size_override("font_size", 34)
+	_timer_label.add_theme_color_override("font_color", TEXT_DARK)
+	_timer_label.text = "0:00.0"
+	root.add_child(_timer_label)
 
 	_toast = Label.new()
 	_toast.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
@@ -178,7 +196,7 @@ func _build_hud() -> void:
 ## Fancy pill button: light background, rounded corners, colored border + text.
 func _style_button(btn: Button, accent: Color) -> void:
 	btn.focus_mode = Control.FOCUS_NONE
-	btn.add_theme_font_size_override("font_size", 18)
+	btn.add_theme_font_size_override("font_size", 22)
 	var text_col := accent.darkened(0.35)
 	btn.add_theme_color_override("font_color", text_col)
 	btn.add_theme_color_override("font_hover_color", accent.darkened(0.15))
@@ -189,7 +207,7 @@ func _style_button(btn: Button, accent: Color) -> void:
 	normal.set_corner_radius_all(24)
 	normal.border_color = accent
 	normal.set_border_width_all(2)
-	normal.set_content_margin_all(10)
+	normal.set_content_margin_all(16)
 	normal.shadow_color = Color(0, 0, 0, 0.16)
 	normal.shadow_size = 4
 	normal.shadow_offset = Vector2(0, 2)
@@ -304,18 +322,57 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event is InputEventScreenTouch:
 		if event.pressed:
-			_begin_drag(event.position)
+			_touches[event.index] = event.position
+			if _touches.size() == 1:
+				_begin_drag(event.position)
+			elif _touches.size() == 2:
+				_end_drag()        # cancel single-finger drag; start a pinch
+				_begin_pinch()
 		else:
-			_end_drag()
+			_touches.erase(event.index)
+			if _touches.size() < 2:
+				_pinching = false
+			if _touches.size() == 0:
+				_end_drag()
 	elif event is InputEventScreenDrag:
-		_move_drag(event.position)
-	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
-		if event.pressed:
-			_begin_drag(event.position)
-		else:
-			_end_drag()
+		_touches[event.index] = event.position
+		if _touches.size() >= 2:
+			_update_pinch()
+		elif _touches.size() == 1:
+			_move_drag(event.position)
+	# Desktop: left-drag to rotate, mouse wheel to zoom.
+	elif event is InputEventMouseButton:
+		if event.button_index == MOUSE_BUTTON_LEFT:
+			if event.pressed:
+				_begin_drag(event.position)
+			else:
+				_end_drag()
+		elif event.pressed and event.button_index == MOUSE_BUTTON_WHEEL_UP:
+			_zoom_dist -= _zoom_dist * 0.1
+			_apply_zoom()
+		elif event.pressed and event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			_zoom_dist += _zoom_dist * 0.1
+			_apply_zoom()
 	elif event is InputEventMouseMotion and _dragging:
 		_move_drag(event.position)
+
+func _begin_pinch() -> void:
+	var pts: Array = _touches.values()
+	_pinch_start_dist = pts[0].distance_to(pts[1])
+	_pinch_start_zoom = _zoom_dist
+	_pinching = _pinch_start_dist > 1.0
+
+func _update_pinch() -> void:
+	if not _pinching:
+		_begin_pinch()
+		return
+	var pts: Array = _touches.values()
+	var d: float = pts[0].distance_to(pts[1])
+	if d < 1.0:
+		return
+	# Fingers apart (d grows) -> smaller distance -> zoom in.
+	_zoom_dist = _pinch_start_zoom * (_pinch_start_dist / d)
+	_apply_zoom()
 
 func _begin_drag(pos: Vector2) -> void:
 	_dragging = true

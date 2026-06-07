@@ -1,5 +1,10 @@
 ; Engine configuration file.
-; Godot 4.x project for the "Master of Cubes" 3D twisty-puzzle game.
+; It's best edited using the editor UI and not directly,
+; since the parameters that go here are not all obvious.
+;
+; Format:
+;   [section] ; section goes between []
+;   param=value ; assign values to parameters
 
 config_version=5
 
@@ -8,7 +13,7 @@ config_version=5
 config/name="Master of Cubes"
 config/description="A 3D Rubik's-style puzzle game with cubes and polyhedra across 30 levels."
 run/main_scene="res://scenes/LevelSelect.tscn"
-config/features=PackedStringArray("4.2", "Mobile")
+config/features=PackedStringArray("4.3", "Mobile")
 config/icon="res://icon.svg"
 
 [autoload]
@@ -22,15 +27,20 @@ AudioManager="*res://scripts/AudioManager.gd"
 
 window/size/viewport_width=720
 window/size/viewport_height=1280
-window/handheld/orientation="portrait"
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
+window/handheld/orientation=6
 
-[rendering]
+[gui]
 
-renderer/rendering_method="mobile"
-environment/defaults/default_clear_color=Color(1, 1, 1, 1)
+common/default_scroll_deadzone=24
 
 [physics]
 
 3d/default_gravity=0.0
+
+[rendering]
+
+renderer/rendering_method="mobile"
+textures/vram_compression/import_etc2_astc=true
+environment/defaults/default_clear_color=Color(1, 1, 1, 1)

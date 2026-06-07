@@ -29,8 +29,7 @@ sticker textures are generated at runtime.
 |--------|--------|--------------|
 | 1–5    | 2×2×2 cube  | very easy → very hard |
 | 6–10   | 3×3×3 cube  | very easy → very hard |
-| 11–14  | 4×4×4 cube  | very easy → hard |
-| 15     | 5×5×5 cube  | very hard |
+| 11–15  | 4×4×4 cube  | very easy → very hard |
 | 16–20  | 5×5×5 cube  | very easy → very hard |
 | 21–25  | 8-face Face-Turning Octahedron | very easy → very hard |
 | 26–30  | 12-face Megaminx (dodecahedron)  | very easy → very hard |

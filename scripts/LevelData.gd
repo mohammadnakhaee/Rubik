@@ -40,11 +40,9 @@ func _build() -> void:
 	# Levels 6-10 : 3x3x3 cube, very easy -> very hard
 	for d in 5:
 		_add_cube(3, d)
-	# Levels 11-14: 4x4x4 cube, very easy -> hard
-	for d in 4:
+	# Levels 11-15: 4x4x4 cube, very easy -> very hard
+	for d in 5:
 		_add_cube(4, d)
-	# Level 15    : 5x5x5 cube, very hard (matches the supplied spec ordering)
-	_add_cube(5, Diff.VERY_HARD)
 	# Levels 16-20: 5x5x5 cube, very easy -> very hard
 	for d in 5:
 		_add_cube(5, d)
