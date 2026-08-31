@@ -1,8 +1,9 @@
 extends Control
 ## Main page: a scrollable grid of all 30 levels. Each card renders a live 3D
-## thumbnail of its puzzle, with the difficulty in the top-left, the level number
-## in the top-right, and the best solve time in the bottom-right. All levels are
-## unlocked. Tapping a card starts that level.
+## thumbnail of its puzzle, with the level number + difficulty in the top-left,
+## the best solve time in the bottom-left, and a caption listing which levels it
+## unlocks. Locked levels are dimmed, badged "LOCKED", and can't be tapped;
+## tapping an unlocked card starts that level. Unlock state persists in save.json.
 
 const CubePuzzleScript := preload("res://scripts/puzzle/CubePuzzle.gd")
 const PolyPuzzleScript := preload("res://scripts/puzzle/PolyhedronPuzzle.gd")
@@ -64,6 +65,8 @@ func _build() -> void:
 
 func _make_tile(lv: Dictionary) -> Control:
 	var accent: Color = lv["color"]
+	var idx: int = lv["index"]
+	var unlocked: bool = GameState.is_unlocked(idx)
 	var btn := Button.new()
 	btn.custom_minimum_size = CARD_SIZE
 	btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -71,6 +74,8 @@ func _make_tile(lv: Dictionary) -> Control:
 	# PASS lets touch drags propagate up to the ScrollContainer so the list can
 	# be scrolled by dragging on the cards (a tap still opens the level).
 	btn.mouse_filter = Control.MOUSE_FILTER_PASS
+	# Locked levels can't be opened.
+	btn.disabled = not unlocked
 
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color(1, 1, 1)
@@ -85,6 +90,12 @@ func _make_tile(lv: Dictionary) -> Control:
 	hover.border_width_bottom = 4
 	btn.add_theme_stylebox_override("hover", hover)
 	btn.add_theme_stylebox_override("pressed", hover)
+	# Locked cards read as greyed-out.
+	if not unlocked:
+		var locked_style: StyleBoxFlat = style.duplicate()
+		locked_style.bg_color = Color(0.86, 0.86, 0.88)
+		locked_style.border_color = Color(0.7, 0.7, 0.72)
+		btn.add_theme_stylebox_override("disabled", locked_style)
 
 	# 3D puzzle thumbnail.
 	var thumb := TextureRect.new()
@@ -97,25 +108,64 @@ func _make_tile(lv: Dictionary) -> Control:
 	thumb.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	thumb.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	thumb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# Dim the thumbnail when locked.
+	if not unlocked:
+		thumb.modulate = Color(1, 1, 1, 0.35)
 	btn.add_child(thumb)
 
-	# Top-left: difficulty (hardness).
-	_corner_label(btn, lv["diff_name"], Control.PRESET_TOP_LEFT,
-		HORIZONTAL_ALIGNMENT_LEFT, accent)
-	# Top-right: level number.
-	_corner_label(btn, "Lv %d" % lv["number"], Control.PRESET_TOP_RIGHT,
-		HORIZONTAL_ALIGNMENT_RIGHT, Color(0.25, 0.25, 0.3))
+	# Top-left: level number BEFORE the difficulty (hardness).
+	_corner_label(btn, "Lv %d  %s" % [lv["number"], lv["diff_name"]],
+		Control.PRESET_TOP_LEFT, HORIZONTAL_ALIGNMENT_LEFT, accent)
 	# Bottom-left: best score.
-	var best := GameState.get_best_time(lv["index"])
+	var best := GameState.get_best_time(idx)
 	var best_text := "Best " + GameState.format_time(best) if best >= 0.0 else "Best --"
 	_corner_label(btn, best_text, Control.PRESET_BOTTOM_LEFT,
 		HORIZONTAL_ALIGNMENT_LEFT, Color(0.12, 0.12, 0.15))
+	# Bottom strip: which levels finishing this one unlocks.
+	var unlock_caption := LevelData.unlock_text(int(lv["number"]))
+	if unlock_caption != "":
+		_unlock_label(btn, unlock_caption)
 
-	var idx: int = lv["index"]
-	btn.pressed.connect(func():
-		GameState.current_level = idx
-		get_tree().change_scene_to_file("res://scenes/Game.tscn"))
+	if unlocked:
+		btn.pressed.connect(func():
+			GameState.current_level = idx
+			get_tree().change_scene_to_file("res://scenes/Game.tscn"))
+	else:
+		# Centered "LOCKED" badge over the dimmed thumbnail.
+		_lock_badge(btn)
 	return btn
+
+# Bottom-centered, full-width caption listing the levels this card unlocks.
+func _unlock_label(parent: Control, text: String) -> void:
+	var lbl := Label.new()
+	lbl.text = text
+	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	lbl.add_theme_font_size_override("font_size", 11)
+	lbl.add_theme_color_override("font_color", Color(0.20, 0.45, 0.30))
+	lbl.add_theme_constant_override("outline_size", 5)
+	lbl.add_theme_color_override("font_outline_color", Color(1, 1, 1, 0.9))
+	parent.add_child(lbl)
+	lbl.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE,
+		Control.PRESET_MODE_MINSIZE)
+	lbl.offset_left = 4
+	lbl.offset_right = -4
+	lbl.offset_bottom = -22
+
+# Centered "LOCKED" badge shown on locked cards.
+func _lock_badge(parent: Control) -> void:
+	var lbl := Label.new()
+	lbl.text = "LOCKED"
+	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	lbl.add_theme_font_size_override("font_size", 18)
+	lbl.add_theme_color_override("font_color", Color(0.30, 0.30, 0.34))
+	lbl.add_theme_constant_override("outline_size", 6)
+	lbl.add_theme_color_override("font_outline_color", Color(1, 1, 1, 0.95))
+	parent.add_child(lbl)
+	lbl.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 
 func _corner_label(parent: Control, text: String, preset: int,
 		align: int, color: Color) -> void:

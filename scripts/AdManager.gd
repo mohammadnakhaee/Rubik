@@ -9,23 +9,59 @@ extends Node
 signal reward_granted(reason)
 signal reward_declined(reason)
 
+# --- AdMob configuration -----------------------------------------------------
+# App ID goes in the Android manifest (set via the AdMob plugin's config).
+const ADMOB_APP_ID := "ca-app-pub-3903615661023521~1925359718"
+# Your real rewarded ad unit (used ONLY in non-debug release builds).
+const REWARDED_UNIT_RELEASE := "ca-app-pub-3903615661023521/9256718117"
+# Google's official TEST rewarded unit — used during development so we never
+# serve/click our own real ads (which would risk an AdMob ban).
+const REWARDED_UNIT_TEST := "ca-app-pub-3940256099942544/5224354917"
+
+## The rewarded ad unit id to request: test id in debug, real id in release.
+func rewarded_ad_unit_id() -> String:
+	return REWARDED_UNIT_TEST if OS.is_debug_build() else REWARDED_UNIT_RELEASE
+
+var _ads_initialized := false
+var _on_reward: Callable
+var _reason := ""
+
 func is_debug() -> bool:
 	return GameState.debug_mode or OS.is_debug_build()
 
+## Real AdMob ads are only available on the device (the native SDK is Android-
+## only). In the editor / on desktop we fall back to the debug dialog.
+func _has_ads() -> bool:
+	return OS.has_feature("android")
+
+func _ready() -> void:
+	if _has_ads():
+		var listener := OnInitializationCompleteListener.new()
+		listener.on_initialization_complete = func(_status): _ads_initialized = true
+		MobileAds.initialize(listener)
+
 ## reason: "time" or "hints" (used only for the dialog text).
 ## on_reward: Callable invoked when the player earns the reward.
-func show_rewarded_ad(reason: String, on_reward: Callable) -> void:
-	if is_debug():
-		_show_debug_dialog(reason, on_reward)
-	else:
-		_show_real_ad(reason, on_reward)
+## Always asks for confirmation first; only after "Watch Ad" do we play the real
+## ad (on device) or grant directly (debug/desktop).
+func show_rewarded_ad(reason: String, on_reward: Callable, amount: int = 0) -> void:
+	_show_confirm_dialog(reason, amount, func():
+		if _has_ads():
+			_show_real_ad(reason, on_reward)
+		else:
+			AudioManager.play_sfx("reward")
+			on_reward.call()
+			reward_granted.emit(reason))
 
-func _show_debug_dialog(reason: String, on_reward: Callable) -> void:
+func _show_confirm_dialog(reason: String, amount: int, on_confirm: Callable) -> void:
 	var is_time := reason == "time"
 	var accent := Color("e87b1e") if is_time else Color("3ec46b")
 	var title_text := "Need more time?" if is_time else "Need more hints?"
-	var body_text := "Watch a short ad to earn\n+30 seconds." if is_time \
-		else "Watch a short ad to earn\n+2 hints."
+	var body_text: String
+	if is_time:
+		body_text = "Watch a short ad to earn\n+%d seconds." % (amount if amount > 0 else 30)
+	else:
+		body_text = "Watch a short ad to earn\n+%d hints." % (amount if amount > 0 else 2)
 	var ok_text := "▶  Watch Ad"
 
 	# Full-screen modal layer on top of everything.
@@ -89,10 +125,8 @@ func _show_debug_dialog(reason: String, on_reward: Callable) -> void:
 	vbox.add_child(cancel)
 
 	ok.pressed.connect(func():
-		AudioManager.play_sfx("reward")
-		on_reward.call()
-		reward_granted.emit(reason)
-		layer.queue_free())
+		layer.queue_free()
+		on_confirm.call())
 	cancel.pressed.connect(func():
 		reward_declined.emit(reason)
 		layer.queue_free())
@@ -139,16 +173,30 @@ func _spacer(h: float) -> Control:
 	c.custom_minimum_size = Vector2(0, h)
 	return c
 
+## Loads and shows an AdMob rewarded ad via the Poing Studios plugin. Uses the
+## TEST ad unit in debug builds and the real unit in release (see
+## rewarded_ad_unit_id()). Grants the reward on the SDK's "user earned reward".
 func _show_real_ad(reason: String, on_reward: Callable) -> void:
-	# TODO: integrate the platform rewarded-ad SDK here.
-	#   - Android: Google Mobile Ads (AdMob) Godot plugin.
-	#   - iOS:     Google Mobile Ads / Apple store rewarded ad plugin.
-	# Load a rewarded ad ahead of time, show it here, and on the SDK's
-	# "user earned reward" callback call:  on_reward.call(); reward_granted.emit(reason)
-	# On dismiss-without-reward emit reward_declined.emit(reason).
-	#
-	# Fallback so the game never soft-locks if no ad is available:
-	push_warning("No rewarded-ad SDK wired up; granting reward as fallback.")
-	AudioManager.play_sfx("reward")
-	on_reward.call()
-	reward_granted.emit(reason)
+	_reason = reason
+	_on_reward = on_reward
+	var load_cb := RewardedAdLoadCallback.new()
+	load_cb.on_ad_loaded = func(ad: RewardedAd): _present_rewarded_ad(ad)
+	load_cb.on_ad_failed_to_load = func(error: LoadAdError):
+		push_warning("Rewarded ad failed to load: " + error.message)
+		reward_declined.emit(_reason)
+	RewardedAdLoader.new().load(rewarded_ad_unit_id(), AdRequest.new(), load_cb)
+
+func _present_rewarded_ad(ad: RewardedAd) -> void:
+	var content_cb := FullScreenContentCallback.new()
+	content_cb.on_ad_dismissed_full_screen_content = func(): ad.destroy()
+	content_cb.on_ad_failed_to_show_full_screen_content = func(_err: AdError):
+		ad.destroy()
+		reward_declined.emit(_reason)
+	ad.full_screen_content_callback = content_cb
+
+	var reward_listener := OnUserEarnedRewardListener.new()
+	reward_listener.on_user_earned_reward = func(_item: RewardedItem):
+		AudioManager.play_sfx("reward")
+		_on_reward.call()
+		reward_granted.emit(_reason)
+	ad.show(reward_listener)

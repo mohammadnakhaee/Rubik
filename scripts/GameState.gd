@@ -24,7 +24,9 @@ func _entry(idx: int) -> Dictionary:
 	var key := str(idx)
 	if not _data.has(key):
 		var lv: Dictionary = LevelData.get_level(idx)
-		_data[key] = {"best": -1.0, "hints": int(lv["hints"])}
+		# Level 1 (index 0) is unlocked from the start; everything else is locked
+		# until a completed level unlocks it.
+		_data[key] = {"best": -1.0, "hints": int(lv["hints"]), "unlocked": idx == 0}
 	return _data[key]
 
 func get_best_time(idx: int) -> float:
@@ -41,6 +43,27 @@ func record_best_time(idx: int, t: float) -> bool:
 		save_game()
 		return true
 	return false
+
+# --- unlock state ------------------------------------------------------------
+
+func is_unlocked(idx: int) -> bool:
+	if idx == 0:
+		return true
+	var e := _entry(idx)
+	# A recorded best time implies the level was playable (covers older saves
+	# that predate the unlock flag).
+	return bool(e.get("unlocked", false)) or float(e["best"]) >= 0.0
+
+func set_unlocked(idx: int) -> void:
+	if idx < 0 or idx >= LevelData.levels.size():
+		return
+	_entry(idx)["unlocked"] = true
+
+## Applies the unlock graph for a just-completed level (1-based number) and saves.
+func apply_unlocks(number: int) -> void:
+	for n in LevelData.unlock_numbers(number):
+		set_unlocked(int(n) - 1)
+	save_game()
 
 func get_hints(idx: int) -> int:
 	return int(_entry(idx)["hints"])

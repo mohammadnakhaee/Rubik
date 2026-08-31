@@ -25,6 +25,8 @@ const PALETTE := [
 ]
 
 @export var face_count: int = 12
+## Color of the solid body/core (set before adding to the tree).
+@export var core_color := Color(0.45, 0.45, 0.45)
 
 # Geometry (filled by _build).
 var verts: Array[Vector3] = []
@@ -39,7 +41,8 @@ var pieces: Array[Node3D] = []
 
 # Drag state.
 var _picked := false
-var _face := -1
+var _hit_face := -1
+var _hit_piece: Node3D = null
 var _start := Vector2.ZERO
 var _hit_point := Vector3.ZERO
 
@@ -182,7 +185,7 @@ func _build_core() -> void:
 	mi.mesh = mesh
 	# mi.material_override = StickerFactory.body_material()
 	var core_mat := StandardMaterial3D.new()
-	core_mat.albedo_color = Color(0.45, 0.45, 0.45) # ← polyhedra body color
+	core_mat.albedo_color = core_color # polyhedra body color
 	core_mat.roughness = 0.0
 	# Render both sides so the body is always solid (never see-through if a face
 	# happens to be wound away from the camera).
@@ -194,7 +197,7 @@ func _build_pieces() -> void:
 	# Face-center pieces.
 	for fi in faces.size():
 		var p := _new_piece(face_centers[fi])
-		_add_sticker(p, fi, face_centers[fi])
+		_add_sticker(p, fi, face_centers[fi], true)
 
 	# Edge pieces (one per unique edge, shared by exactly two faces).
 	var emap := {}
@@ -243,10 +246,14 @@ func _new_piece(center: Vector3) -> Node3D:
 	pieces.append(p)
 	return p
 
-func _add_sticker(p: Node3D, fi: int, world_pos: Vector3) -> void:
+func _add_sticker(p: Node3D, fi: int, world_pos: Vector3, is_center := false) -> void:
 	var n: Vector3 = face_normals[fi]
 	var color: Color = PALETTE[fi % PALETTE.size()]
-	var tile := 0.28 * face_radius[fi]
+	var scale := 0.32
+	# Shrink the center circle on the 8-face (octahedron) puzzle.
+	if is_center and face_count == 8:
+		scale = 0.22
+	var tile := scale * face_radius[fi]
 	var node := MeshInstance3D.new()
 	var qm := QuadMesh.new()
 	qm.size = Vector2(tile, tile)
@@ -320,7 +327,16 @@ func handle_press(camera: Camera3D, pos: Vector2) -> bool:
 	var r := _raycast(camera, pos)
 	if r.is_empty():
 		return false
-	var wn: Vector3 = r["normal"]
+	var collider = r["collider"]
+	var node = collider.get_parent() # sticker MeshInstance
+	var piece = node.get_parent() if node else null
+	if piece == null or not pieces.has(piece):
+		return false
+	_hit_piece = piece
+	_hit_point = r["position"]
+	_start = pos
+	# The face whose facelet we touched (nearest face normal to the hit normal).
+	var wn: Vector3 = (r["normal"] as Vector3).normalized()
 	var best := -1
 	var bd := -2.0
 	for fi in face_normals.size():
@@ -328,28 +344,63 @@ func handle_press(camera: Camera3D, pos: Vector2) -> bool:
 		if dd > bd:
 			bd = dd
 			best = fi
+	_hit_face = best
 	_picked = true
-	_face = best
-	_start = pos
-	_hit_point = r["position"]
 	return true
 
 func handle_drag(camera: Camera3D, pos: Vector2) -> void:
 	if not _picked or _busy:
 		return
-	if (pos - _start).length() > DRAG_THRESHOLD:
-		var dir := _drag_direction(camera, pos)
-		_picked = false
-		do_move({"face": _face, "dir": dir}, true)
+	var drag := pos - _start
+	if drag.length() <= DRAG_THRESHOLD:
+		return
+	_picked = false
+	var choice := _best_turn(camera, drag)
+	if choice["face"] >= 0:
+		do_move({"face": choice["face"], "dir": choice["dir"]}, true)
 
 func handle_release() -> void:
 	_picked = false
 
-## Spin direction from a tangential drag around the projected face center.
-func _drag_direction(camera: Camera3D, pos: Vector2) -> int:
-	var cs := camera.unproject_position(face_centers[_face])
-	var hs := camera.unproject_position(_hit_point)
-	var radial := hs - cs
-	var tangent := Vector2(-radial.y, radial.x)
-	var drag := pos - _start
-	return -1 if tangent.dot(drag) >= 0.0 else 1
+## Like the cube: among the faces the touched piece belongs to, pick the face +
+## direction whose rotation moves the touched point most along the drag. The
+## tapped face itself is excluded when alternatives exist (so we turn an adjacent
+## face, not spin around the touched face's own normal).
+func _best_turn(camera: Camera3D, drag: Vector2) -> Dictionary:
+	var candidates := _faces_of_piece(_hit_piece)
+	if candidates.size() >= 2:
+		candidates.erase(_hit_face)
+	var drag_n := drag.normalized()
+	var p0 := camera.unproject_position(_hit_point)
+	var best_face := -1
+	var best_dir := 1
+	var best_score := -2.0
+	for fi in candidates:
+		var n: Vector3 = face_normals[fi]
+		# Velocity of the touched point under a +1 turn of face fi.
+		var motion3d: Vector3 = n.cross(_hit_point - face_centers[fi])
+		if motion3d.length() < 1e-5:
+			continue
+		var p1 := camera.unproject_position(_hit_point + motion3d.normalized() * 0.15)
+		var screen_motion := p1 - p0
+		if screen_motion.length() < 0.5:
+			continue
+		var dotp: float = screen_motion.normalized().dot(drag_n)
+		if dotp > best_score:
+			best_score = dotp
+			best_face = fi
+			best_dir = 1
+		if -dotp > best_score:
+			best_score = - dotp
+			best_face = fi
+			best_dir = -1
+	return {"face": best_face, "dir": best_dir}
+
+## Faces the given piece lies on (its position is on the face plane).
+func _faces_of_piece(piece: Node3D) -> Array:
+	var out := []
+	var pos: Vector3 = piece.position
+	for fi in faces.size():
+		if absf(pos.dot(face_normals[fi]) - face_dist[fi]) < PLANE_EPS:
+			out.append(fi)
+	return out

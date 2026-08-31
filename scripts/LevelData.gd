@@ -17,8 +17,8 @@ extends Node
 enum Diff {VERY_EASY, EASY, MEDIUM, HARD, VERY_HARD}
 
 const DIFF_NAMES := ["Very Easy", "Easy", "Medium", "Hard", "Very Hard"]
-const DIFF_HINTS := [2, 3, 5, 6, 8]
-const DIFF_SHUFFLE := [4, 6, 10, 20, 30]
+const DIFF_HINTS := [2, 2, 3, 3, 4]
+const DIFF_SHUFFLE := [3, 6, 9, 15, 30]
 const DIFF_COLORS := [
 	Color("3ec46b"), # very easy  - green
 	Color("9bd62e"), # easy       - lime
@@ -26,6 +26,42 @@ const DIFF_COLORS := [
 	Color("e87b1e"), # hard       - orange
 	Color("e23b3b"), # very hard  - red
 ]
+
+## Unlock graph, keyed by 1-based level number -> levels unlocked on completion.
+## The string "all" unlocks every level. Self/duplicate entries are harmless
+## (a level that is already unlocked stays unlocked).
+const UNLOCKS := {
+	1: [2, 3],
+	2: [3, 4, 5],
+	3: [4, 5, 6, 7],
+	4: [5, 6, 7, 8, 9],
+	5: [6, 7, 8, 9, 10, 11],
+	6: [7, 8],
+	7: [8, 9, 10],
+	8: [9, 10, 11, 12],
+	9: [10, 11, 12, 13, 14],
+	10: [11, 12, 13, 14, 15, 16],
+	11: [11, 12],
+	12: [12, 13, 14],
+	13: [14, 15, 16, 17],
+	14: [15, 16, 17, 18, 19],
+	15: [16, 17, 18, 19, 20, 21],
+	16: [17, 18],
+	17: [18, 19, 20],
+	18: [19, 20, 21, 22],
+	19: [20, 21, 22, 23, 24],
+	20: "all",
+	21: [22, 23, 24, 25],
+	22: [23, 24, 25, 26],
+	23: "all",
+	24: "all",
+	25: "all",
+	26: [27],
+	27: [28],
+	28: "all",
+	29: "all",
+	30: "all",
+}
 
 var levels: Array = []
 
@@ -60,7 +96,7 @@ func _add_cube(n: int, diff: int) -> void:
 		"size": n,
 		"faces": 0,
 		"diff": diff,
-		"time_limit": base + DIFF_SHUFFLE[diff] * 8.0,
+		"time_limit": base + DIFF_SHUFFLE[diff] * 4.0,
 	})
 
 func _add_poly(faces: int, diff: int) -> void:
@@ -69,7 +105,7 @@ func _add_poly(faces: int, diff: int) -> void:
 		"size": 0,
 		"faces": faces,
 		"diff": diff,
-		"time_limit": 180.0 + DIFF_SHUFFLE[diff] * 8.0,
+		"time_limit": 180.0 + DIFF_SHUFFLE[diff] * 4.0,
 	})
 
 func _push(partial: Dictionary) -> void:
@@ -98,3 +134,39 @@ func short_tag(lv: Dictionary) -> String:
 	if lv["kind"] == "cube":
 		return "%dx%dx%d" % [lv["size"], lv["size"], lv["size"]]
 	return "%d-Face" % lv["faces"]
+
+## True if completing this level (1-based number) unlocks every level.
+func unlocks_all(number: int) -> bool:
+	return typeof(UNLOCKS.get(number, [])) == TYPE_STRING
+
+## 1-based level numbers unlocked by completing `number`, with self/already-listed
+## duplicates removed and sorted. Returns the full list when this level unlocks all.
+func unlock_numbers(number: int) -> Array:
+	var u = UNLOCKS.get(number, [])
+	if typeof(u) == TYPE_STRING:
+		var all := []
+		for i in levels.size():
+			all.append(i + 1)
+		return all
+	var out := []
+	for n in u:
+		if n != number and not out.has(n):
+			out.append(n)
+	out.sort()
+	return out
+
+## Card caption describing what this level unlocks, e.g. "Unlocks 4-7" or
+## "Unlocks all". Empty when the level unlocks nothing new.
+func unlock_text(number: int) -> String:
+	if unlocks_all(number):
+		return "Unlocks all"
+	var nums := unlock_numbers(number)
+	if nums.is_empty():
+		return ""
+	# Collapse a contiguous run to "a-b" for compactness.
+	if nums.size() >= 3 and nums[-1] - nums[0] == nums.size() - 1:
+		return "Unlocks %d-%d" % [nums[0], nums[-1]]
+	var parts := []
+	for n in nums:
+		parts.append(str(n))
+	return "Unlocks " + ", ".join(parts)

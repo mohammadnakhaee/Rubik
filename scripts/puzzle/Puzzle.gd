@@ -17,6 +17,9 @@ var turn_duration := 0.16
 ## is defined by the subclass (e.g. {axis,layer,dir} or {face,dir}).
 var history: Array = []
 var _busy := false
+## When true, animated turns don't play the turn sound (e.g. the menu's
+## decorative auto-turning cube).
+var silent := false
 
 func is_busy() -> bool:
 	return _busy
@@ -62,7 +65,8 @@ func do_move(move: Dictionary, animate: bool) -> void:
 	if animate:
 		# Animated turns are player/hint moves -> play the turn sound. Scrambles
 		# use animate=false, so they (and the menu thumbnails) stay silent.
-		AudioManager.play_sfx("turn")
+		if not silent:
+			AudioManager.play_sfx("turn")
 		await _rotate_nodes(plan["nodes"], plan["axis"], plan["angle"], pivot, true)
 	else:
 		_rotate_nodes(plan["nodes"], plan["axis"], plan["angle"], pivot, false)

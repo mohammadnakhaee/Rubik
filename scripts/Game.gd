@@ -35,6 +35,7 @@ var elapsed := 0.0
 var running := false
 var started := false # the timer only begins on the first move
 var won := false
+var _ad_active := false # confirm dialog open or rewarded ad playing -> pause
 
 # Input state.
 var _dragging := false
@@ -59,6 +60,9 @@ func _ready() -> void:
 		_setup_poly()
 	puzzle.solved.connect(_on_solved)
 	puzzle.turn_done.connect(_on_turn)
+	# Resume the timer once the ad flow (dialog + ad) finishes either way.
+	AdManager.reward_granted.connect(_on_ad_finished)
+	AdManager.reward_declined.connect(_on_ad_finished)
 	# Fresh start every time the level is opened: a new scramble (built in
 	# _setup_*), hints reset to the level's initial count, and the timer reset.
 	# The clock does not run until the player makes the first move.
@@ -172,6 +176,16 @@ func _build_hud() -> void:
 	_hint_label.text = "Hints: 0"
 	root.add_child(_hint_label)
 
+	var level_label := Label.new()
+	level_label.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	level_label.position = Vector2(-110, 116)
+	level_label.custom_minimum_size = Vector2(220, 40)
+	level_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	level_label.add_theme_font_size_override("font_size", 26)
+	level_label.add_theme_color_override("font_color", accent.darkened(0.35))
+	level_label.text = "Level %d" % int(level["number"])
+	root.add_child(level_label)
+
 	_timer_label = Label.new()
 	_timer_label.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	_timer_label.position = Vector2(-110, 170)
@@ -246,6 +260,15 @@ func _build_win_panel(root: Control) -> void:
 	_win_time_label.add_theme_font_size_override("font_size", 24)
 	vbox.add_child(_win_time_label)
 
+	# "Next Level" is the primary action when a following level exists (solving
+	# this one always unlocks the next per the unlock graph).
+	if int(level["index"]) + 1 < LevelData.levels.size():
+		var next_btn := Button.new()
+		next_btn.text = "Next Level ›"
+		next_btn.custom_minimum_size = Vector2(0, 52)
+		next_btn.pressed.connect(_on_next)
+		vbox.add_child(next_btn)
+
 	var retry := Button.new()
 	retry.text = "Retry"
 	retry.custom_minimum_size = Vector2(0, 52)
@@ -274,7 +297,7 @@ func _show_toast(text: String) -> void:
 # --- timer -------------------------------------------------------------------
 
 func _process(delta: float) -> void:
-	if not started or not running or won:
+	if not started or not running or won or _ad_active:
 		return
 	elapsed += delta
 	time_left -= delta
@@ -291,15 +314,24 @@ func _on_turn() -> void:
 
 func _on_time_up() -> void:
 	_show_toast("Out of time!")
+	_ad_active = true
+	# Medium / Hard / Very Hard levels grant more rewarded time.
+	var reward := 60.0 if int(level["diff"]) >= LevelData.Diff.MEDIUM else 30.0
 	AdManager.show_rewarded_ad("time", func():
-		time_left = 30.0
+		time_left = reward
 		running = true
-		_show_toast("+30 seconds"))
+		_show_toast("+%d seconds" % int(reward)), int(reward))
+
+func _on_ad_finished(_reason: String) -> void:
+	_ad_active = false
 
 # --- hints -------------------------------------------------------------------
 
 func _on_hint() -> void:
 	if puzzle == null or puzzle.is_busy() or won:
+		return
+	if _timed_out():
+		_show_toast("Out of time!")
 		return
 	if puzzle.remaining_moves() == 0:
 		_show_toast("Already solved")
@@ -310,6 +342,7 @@ func _on_hint() -> void:
 			GameState.set_hints(level["index"], have - 1)
 			_update_hint_label()
 	else:
+		_ad_active = true
 		AdManager.show_rewarded_ad("hints", func():
 			GameState.add_hints(level["index"], 2)
 			_update_hint_label()
@@ -318,7 +351,7 @@ func _on_hint() -> void:
 # --- input -------------------------------------------------------------------
 
 func _unhandled_input(event: InputEvent) -> void:
-	if puzzle == null or won:
+	if puzzle == null or won or _ad_active:
 		return
 	if event is InputEventScreenTouch:
 		if event.pressed:
@@ -374,10 +407,16 @@ func _update_pinch() -> void:
 	_zoom_dist = _pinch_start_zoom * (_pinch_start_dist / d)
 	_apply_zoom()
 
+## True once the countdown has run out and time hasn't been restored yet.
+func _timed_out() -> bool:
+	return started and not won and time_left <= 0.0
+
 func _begin_drag(pos: Vector2) -> void:
 	_dragging = true
 	_last_pos = pos
-	if puzzle.handle_press(camera, pos):
+	# When time is up, face turns are disabled until more time is earned; the
+	# view can still be orbited.
+	if not _timed_out() and puzzle.handle_press(camera, pos):
 		_mode = "face"
 	else:
 		_mode = "orbit"
@@ -408,6 +447,7 @@ func _on_solved() -> void:
 	won = true
 	running = false
 	AudioManager.play_sfx("solved")
+	GameState.apply_unlocks(int(level["number"]))
 	var improved := GameState.record_best_time(level["index"], elapsed)
 	var best := GameState.get_best_time(level["index"])
 	var msg := "Time: %s" % GameState.format_time(elapsed)
@@ -423,3 +463,9 @@ func _on_back() -> void:
 
 func _on_retry() -> void:
 	get_tree().reload_current_scene()
+
+func _on_next() -> void:
+	var next := int(level["index"]) + 1
+	if next < LevelData.levels.size():
+		GameState.current_level = next
+		get_tree().change_scene_to_file("res://scenes/Game.tscn")
